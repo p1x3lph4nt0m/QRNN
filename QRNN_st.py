@@ -37,7 +37,7 @@ def tweakable_parameters():
     global param_num, qbit_num, epoch, n, weight_log_interval
     param_num = 30
     qbit_num = 6
-    epoch = 3  # Reduced from 100 for testing
+    epoch = 100  # Reduced from 100 for testing
     n = 7
     weight_log_interval = 10  # Log every epoch for visibility
 tweakable_parameters()

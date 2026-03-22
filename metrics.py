@@ -36,23 +36,23 @@ if __name__ == '__main__':
 
     n = 7  # must match model
 
-    test_df = pd.read_csv("datasets/testdata_stock.csv")
+    test_df = pd.read_csv("datasets/test_weather.csv")
 
-    # prediction_files = [
-    #     "./predictions/Atmospheric_Pressure_predictions.txt",
-    #     "./predictions/Minimum_Temperature_predictions.txt",
-    #     "./predictions/Maximum_Temperature_predictions.txt",
-    #     "./predictions/Relative_Humidity_predictions.txt",
-    #     "./predictions/Wind_Speed_predictions.txt"
-    # ]
-    
     prediction_files = [
-        "./predictions/Open_predictions.txt",
-        "./predictions/High_predictions.txt",
-        "./predictions/Low_predictions.txt",
-        "./predictions/Close_predictions.txt",
-        "./predictions/Volume_predictions.txt"
+        "./predictions_identity/Atmospheric_Pressure_predictions.txt",
+        "./predictions_identity/Minimum_Temperature_predictions.txt",
+        "./predictions_identity/Maximum_Temperature_predictions.txt",
+        "./predictions_identity/Relative_Humidity_predictions.txt",
+        "./predictions_identity/Wind_Speed_predictions.txt"
     ]
+    
+    # prediction_files = [
+    #     "./predictions/Open_predictions.txt",
+    #     "./predictions/High_predictions.txt",
+    #     "./predictions/Low_predictions.txt",
+    #     "./predictions/Close_predictions.txt",
+    #     "./predictions/Volume_predictions.txt"
+    # ]
 
     test_columns = test_df.columns.tolist()[1:]
     column_to_file = dict(zip(test_columns, prediction_files))

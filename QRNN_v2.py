@@ -13,12 +13,22 @@ from pyvqnet.tensor import tensor
 from pyvqnet.tensor import QTensor
 
 start = time.time()
-param_num = int()
-qbit_num = int()
-epoch = int()
-n = int()
-weight_log_interval = int()
+CURRENT_GATE = "phase"
+
+param_num = 30
+qbit_num = 6
+epoch = 3
+n = 7
+weight_log_interval = 10
+
 df = pd.read_csv("datasets/train_weather.csv")
+
+gate_list = [
+    "phase","t", "s",
+    "u3",
+    "identity"
+]
+
 data_list = {
     'Atmospheric Pressure': list(df.loc[:, 'Atmospheric Pressure']),
     'Minimum Temperature': list(df.loc[:, 'Minimum Temperature']),
@@ -27,21 +37,6 @@ data_list = {
     'Wind Speed': list(df.loc[:, 'Wind Speed'])
 }
 
-def smooth_series(x, k=3):
-    """3-point moving average smoothing"""
-    x = pd.Series(x)
-    return x.rolling(k).mean().dropna().reset_index(drop=True).to_numpy()
-
-
-def tweakable_parameters():
-    global param_num, qbit_num, epoch, n, weight_log_interval
-    param_num = 30
-    qbit_num = 6
-    epoch = 3  # Reduced from 100 for testing
-    n = 7
-    weight_log_interval = 10  # Log every epoch for visibility
-tweakable_parameters()
-
 def scalar(x):
     return float(x.item()) if hasattr(x, "item") else float(x)
 
@@ -49,7 +44,7 @@ def log(msg):
     now = datetime.now().strftime("%H:%M:%S")
     print(f"[{now}] {msg}")
 
-'''Quantum Circuit Definition'''
+# ---------------- Quantum Circuit ---------------- #
 
 def U_in(qubits, X_t):
     circuit = create_empty_circuit()
@@ -67,10 +62,44 @@ def U_theta(qubits, params):
                 << RX(qubits[i], scalar(params[3 * i + 2]))
     return circuit
 
-def H_X(qubits, params):
+def H_gate(qubits, params):
+    global CURRENT_GATE
     circuit = create_empty_circuit()
+
     for i in range(6):
-        circuit << RX(qubits[i], scalar(params[i]))
+        angle = scalar(params[i])
+
+        # if CURRENT_GATE == "ry":
+        #     circuit << RY(qubits[i], angle)
+        # elif CURRENT_GATE == "rx":
+        #     circuit << RX(qubits[i], angle)
+        # elif CURRENT_GATE == "rz":
+        #     circuit << RZ(qubits[i], angle)
+        # elif CURRENT_GATE == "h":
+        #     circuit << H(qubits[i])
+        # elif CURRENT_GATE == "x":
+        #     circuit << X(qubits[i])
+        # elif CURRENT_GATE == "y":
+        #     circuit << Y(qubits[i])
+        # elif CURRENT_GATE == "z":
+        #     circuit << Z(qubits[i])
+        # if CURRENT_GATE == "sx":
+        #     circuit << SX(qubits[i])
+        if CURRENT_GATE == "phase":
+            circuit << RZ(qubits[i], angle)
+        elif CURRENT_GATE == "t":
+            circuit << T(qubits[i])
+        elif CURRENT_GATE == "s":
+            circuit << S(qubits[i])
+        elif CURRENT_GATE == "u3":
+            circuit << RX(qubits[i], angle) \
+                    << RZ(qubits[i], angle) \
+                    << RX(qubits[i], angle)
+        elif CURRENT_GATE == "identity":
+            pass
+        else:
+            raise ValueError(f"Unsupported gate {CURRENT_GATE}")
+
     return circuit
 
 def H_ZZ(qubits, params):
@@ -85,19 +114,16 @@ def H_ZZ(qubits, params):
     return circuit
 
 def QRNN_VQC(qubits, params):
-    params1 = params[0: 18]
-    params2 = params[18: 24]
-    params3 = params[24: 30]
+    params1 = params[0:18]
+    params2 = params[18:24]
+    params3 = params[24:30]
     circuit = create_empty_circuit()
     circuit << U_theta(qubits, params1) \
-            << H_X(qubits, params2) \
+            << H_gate(qubits, params2) \
             << H_ZZ(qubits, params3)
     return circuit
 
-def get_minibatch_data(x_data, true, batch_size):
-    for i in range(0, x_data.shape[0] - batch_size + 1, batch_size):
-        idxs = slice(i, i + batch_size)
-        yield x_data[idxs], true[idxs]
+# ---------------- Quantum Backend ---------------- #
 
 def QCircuit(input, weights, qlist, clist, machine):
     Amplitude = input[0:-1]
@@ -106,13 +132,13 @@ def QCircuit(input, weights, qlist, clist, machine):
     prog = QProg()
     circuit = create_empty_circuit()
     circuit << U_in(qlist, x)
+
     qvec = QVec()
     qvec.append(qlist[3])
     qvec.append(qlist[4])
     qvec.append(qlist[5])
     circuit << amplitude_encode(qvec, Amplitude.tolist(), False)
 
-    # circuit << amplitude_encode([qlist[3], qlist[4], qlist[5]], Amplitude, bool=False)
     circuit << QRNN_VQC(qlist, params[0:30])
     prog << circuit
     prob = list(machine.prob_run_dict(prog, qlist[0], -1).values())
@@ -125,19 +151,24 @@ def Amplitude_Cacu(input, params):
     qvm = CPUQVM()
     qvm.init_qvm()
     qubits = qvm.qAlloc_many(6)
+
     prog = QProg()
     circuit = create_empty_circuit()
     circuit << U_in(qubits, x)
+
     qvec = QVec()
     qvec.append(qubits[3])
     qvec.append(qubits[4])
     qvec.append(qubits[5])
     circuit << amplitude_encode(qvec, Amplitude.to_numpy(), False)
+
     circuit << QRNN_VQC(qubits, params[0:30])
     prog << circuit
     Amplitude_2 = qvm.prob_run_list(prog, [qubits[3], qubits[4], qubits[5]], -1)
     qvm.finalize()
     return np.sqrt(np.array(Amplitude_2), dtype=np.float32)
+
+# ---------------- Model ---------------- #
 
 class QRNNModel(Module):
     def __init__(self):
@@ -146,110 +177,59 @@ class QRNNModel(Module):
         self.Amplitude = np.array([1, 0, 0, 0, 0, 0, 0, 0], dtype=np.float32)
 
     def forward(self, X_t):
-        log("Forward pass started")
         xin = X_t[0]
-        
+
         x_min = tensor.min(xin)
         x_max = tensor.max(xin)
         xin = (xin - x_min) / (x_max - x_min)
-
         X_t = (X_t - x_min) / (x_max - x_min + 1e-8)
 
         for t in range(X_t.shape[1]):
-            log(f"Time step {t+1}/{X_t.shape[1]}")
             x_step = QTensor(xin[t].to_numpy().astype(np.float32))
             amp_tensor = QTensor(self.Amplitude.astype(np.float32))
             inp = tensor.concatenate([amp_tensor, x_step], 0)
             inp = tensor.unsqueeze(inp)
 
             out = self.pqc(inp)[0][1]
-            param = np.array(self.pqc.parameters())[0].reshape((-1,)).squeeze()
+            param = np.array(self.pqc.parameters())[0].reshape((-1,))
             self.Amplitude = Amplitude_Cacu(inp, param)
 
-        log("Forward pass completed")
-        return tensor.unsqueeze(out,0)
+        return tensor.unsqueeze(out, 0)
 
+# ---------------- Training ---------------- #
 
-def train(data):
-    log("Preparing training data")
+def train(model, optimizer, MseLoss, data):
     data_P_cha = [data[i+1] - data[i] for i in range(len(data)-1)]
 
-
-    x_train = np.array([data_P_cha[i:i+n] for i in range(len(data_P_cha)-n)]).reshape(-1,n)
+    x_train = np.array([data_P_cha[i:i+n] for i in range(len(data_P_cha)-n)])
     y_train = np.array([data_P_cha[i+n] for i in range(len(data_P_cha)-n)])
 
-    log(f"Training samples: {len(x_train)}")
-
     for ep in range(epoch):
-        log(f"Epoch {ep+1} started")
-        QRNNModel.train()
+        model.train()
         loss = 0
-        count = 0
-        batch_size = 1
 
-        for step, (data, true) in enumerate(get_minibatch_data(x_train, y_train, batch_size)):
-            data = QTensor(data.astype(np.float32))
-            true = QTensor(true.astype(np.float32)).reshape([1,1])
+        for i in range(len(x_train)):
+            d = QTensor(x_train[i:i+1].astype(np.float32))
+            true = QTensor(y_train[i:i+1].astype(np.float32)).reshape([1,1])
 
             optimizer.zero_grad()
-            output = QRNNModel(data)
+            output = model(d)
             losss = MseLoss(true, output)
             losss.backward()
             optimizer._step()
-
             loss += losss.item()
-            count += 1
-            if step % 20 == 0:
-                log(f"Step {step}, Loss {losss.item():.6f}")
 
-        log(f"Epoch {ep+1} completed. Avg Loss {loss/count:.6f}")
+        log(f"Epoch {ep+1} Avg Loss {loss/len(x_train):.6f}")
 
-        if (ep+1) % weight_log_interval == 0:
-            raw_params = QRNNModel.pqc.parameters()[0].reshape((-1,))
-            Param = np.array([scalar(p) for p in raw_params], dtype=np.float32)
-            print(f"--- Weights at epoch {ep+1} ---")
-            print(Param)
+    raw_params = model.pqc.parameters()[0].reshape((-1,))
+    return np.array([scalar(p) for p in raw_params], dtype=np.float32)
 
-    raw_params = QRNNModel.pqc.parameters()[0].reshape((-1,))
-    Param = np.array([scalar(p) for p in raw_params], dtype=np.float32)
+# ---------------- Prediction ---------------- #
 
-    return Param
-
-
-# def Accuarcy(params, zhibiao, n):
-#     log(f"Evaluating {zhibiao}")
-#     test_data = pd.read_csv("datasets/test_weather.csv")
-#     Data = list(test_data.loc[:, zhibiao])
-#     Data_cha = [Data[i+1]-Data[i] for i in range(len(Data)-1)]
-#     test_iterations = len(Data)-n-1
-#     Ei_2_sum = 0
-#     for j in range(test_iterations):
-#         if j % 20 == 0:
-#             log(f"Testing step {j}/{test_iterations}")
-#         X_t_cha = np.array(Data_cha[j:j+n+1])
-#         X_t = np.array(Data[j:j+n+2])
-#         X_t_min = min(X_t_cha[:n])
-#         X_t_max = max(X_t_cha[:n])
-#         X_t_cha = (X_t_cha - X_t_min) / (X_t_max - X_t_min)
-#         xin = X_t_cha[:-1].reshape(1,-1)
-#         Y_prediction = scalar(QRNNModel(xin))
-#         Y_prediction = Y_prediction*(X_t_max-X_t_min)+X_t_min
-#         Y_prediction = X_t[n] + scalar(Y_prediction)
-#         Ei = 0 if X_t[n]==0 else m.fabs(X_t[n]-Y_prediction)/X_t[n]
-#         Ei_2_sum += Ei*Ei
-#     accuarcy = 1 - m.sqrt(Ei_2_sum/test_iterations)
-#     log(f"Accuracy for {zhibiao}: {accuarcy:.4f}")
-#     return accuarcy
-
-def dump_predictions(zhibiao):
-    log(f"Generating predictions for {zhibiao}")
-
+def dump_predictions(model, zhibiao, gate):
     test_data = pd.read_csv("datasets/test_weather.csv")
     Data = list(test_data.loc[:, zhibiao])
-    Data = list(test_data.loc[:, zhibiao])
-
     Data_cha = [Data[i+1] - Data[i] for i in range(len(Data)-1)]
-
 
     predictions = []
 
@@ -259,42 +239,41 @@ def dump_predictions(zhibiao):
 
         X_t_min = min(X_t_cha[:n])
         X_t_max = max(X_t_cha[:n])
-
         X_t_cha = (X_t_cha - X_t_min) / (X_t_max - X_t_min)
         xin = X_t_cha[:-1].reshape(1,-1)
 
-        Y_prediction = scalar(QRNNModel(xin))
+        Y_prediction = scalar(model(QTensor(xin.astype(np.float32))))
         Y_prediction = Y_prediction*(X_t_max-X_t_min)+X_t_min
         Y_prediction = X_t[n] + scalar(Y_prediction)
-
         predictions.append(Y_prediction)
 
-    os.makedirs("predictions", exist_ok=True)
+    os.makedirs(f"predictions_{gate}", exist_ok=True)
     safe_name = zhibiao.replace(" ", "_")
-    np.savetxt(f"predictions/{safe_name}_predictions.txt", predictions)
-    log(f"Predictions saved for {zhibiao}")
+    np.savetxt(f"predictions_{gate}/{safe_name}_predictions.txt", predictions)
 
+# ---------------- Main ---------------- #
 
 if __name__ == '__main__':
-    # script_name = os.path.basename(__file__)
-    # backup_name = f"backup_{script_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.py"
-    # os.system(f"cp {script_name} {backup_name}")
-    # log(f"Script backed up as {backup_name}")
     log("Program started")
-    
-    QRNNModel = QRNNModel()
-    optimizer = adam.Adam(QRNNModel.parameters(), lr=0.005)
-    MseLoss = MeanSquaredError()
 
-    for name, data in data_list.items():
-        log(f"Training {name}")
-        param = train(data)
-        dump_predictions(name)
-        safe_name = name.replace(" ", "_")
-        os.makedirs("best_params", exist_ok=True)
-        np.savetxt(f"./best_params/{safe_name}.txt", param)
-        log(f"Parameters saved for {name}")
-        log(f"{name} COMPLETE - files written to ./predictions/ and ./best_params/")
+    for gate in gate_list:
+        CURRENT_GATE = gate
+        log(f"Running model with gate: {gate.upper()}")
+
+        model = QRNNModel()
+        optimizer = adam.Adam(model.parameters(), lr=0.005)
+        MseLoss = MeanSquaredError()
+
+        for name, data in data_list.items():
+            log(f"Training {name} with gate {gate}")
+            param = train(model, optimizer, MseLoss, data)
+
+            os.makedirs(f"best_params_{gate}", exist_ok=True)
+            safe_name = name.replace(" ", "_")
+            np.savetxt(f"./best_params_{gate}/{safe_name}.txt", param)
+
+            dump_predictions(model, name, gate)
+
+        log(f"Gate {gate.upper()} COMPLETE")
 
     log(f"Total runtime: {time.time()-start:.2f} seconds")
-    log("PROGRAM FINISHED - All models trained and files saved")
