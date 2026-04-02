@@ -525,7 +525,7 @@ class QAEForecaster(nn.Module):
             preds.append(z_tensor)
 
         out = torch.stack(preds)          # (B, n)
-        return self.readout(out.float()).squeeze(-1)  # (B,)
+        return self.readout(out.float().float()).squeeze(-1)  # (B,)
 
     def _prepare_free_input(self, x: torch.Tensor) -> torch.Tensor:
         """Prepare features for free qubits (f qubits, 2 rotations each)."""
