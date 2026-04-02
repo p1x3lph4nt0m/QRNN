@@ -43,21 +43,21 @@ CONFIG = {
     # ── Data ────────────────────────────────────────────────────────────────
     "train_csv": "datasets/train_weather.csv",
     "test_csv":  "datasets/test_weather.csv",
-    "target_col": "Maximum Temperature",   # column to forecast
+    "target_col": "Wind Speed",   # column to forecast
     "feature_cols": None,                  # None → use all numeric columns
     "lookback": 7,                         # p  — processor cells / past steps
     "days_per_cell": 1,                    # aggregate days per processor cell
                                            #   (paper found 2-day best for S&P)
 
     # ── QAE pre-training ────────────────────────────────────────────────────
-    "qae_epochs":       300,
+    "qae_epochs":       3,
     "qae_lr":           0.01,
     "qae_batch_size":   32,
-    "qae_weight_save_interval": 10,        # save checkpoint every N epochs
+    "qae_weight_save_interval": 1,        # save checkpoint every N epochs
 
     # ── VQC / full model training ────────────────────────────────────────────
     "vqc_layers":       2,                 # number of VQC ansatz layers
-    "vqc_epochs":       200,
+    "vqc_epochs":       2,
     "vqc_lr":           0.01,
     "vqc_batch_size":   32,
     "vqc_weight_save_interval": 10,
@@ -68,8 +68,8 @@ CONFIG = {
     "qdr_override": None,
 
     # ── I/O ─────────────────────────────────────────────────────────────────
-    "checkpoint_dir":   "checkpoints",     # relative to cwd
-    "predictions_dir":  "predictions",     # raw prediction .txt files go here
+    "checkpoint_dir":None,
+    "predictions_dir":None,
     "device":           "default.qubit",   # PennyLane device
 
     # ── Misc ─────────────────────────────────────────────────────────────────
@@ -525,7 +525,7 @@ class QAEForecaster(nn.Module):
             preds.append(z_tensor)
 
         out = torch.stack(preds)          # (B, n)
-        return self.readout(out).squeeze(-1)  # (B,)
+        return self.readout(out.float()).squeeze(-1)  # (B,)
 
     def _prepare_free_input(self, x: torch.Tensor) -> torch.Tensor:
         """Prepare features for free qubits (f qubits, 2 rotations each)."""
@@ -689,6 +689,11 @@ def main():
     )
 
     # ── Phase 1: Pre-train QAE ───────────────────────────────────────────────
+    # Load latest QAE checkpoint
+    # latest_qae_ckpt = sorted(qae_ckpt.glob("qae_epoch*.pt"))[-1]
+    # ckpt = load_checkpoint(latest_qae_ckpt)
+    # log.info(f"Loading QAE checkpoint from {latest_qae_ckpt}")
+    # frozen_params = ckpt["qae_params"]
     qae = QAEPretrainer(circuits)
     qae = pretrain_qae(qae, train_ds, CONFIG, qae_ckpt, tag="qae")
     frozen_params = qae.qae_params.detach().clone()
@@ -715,4 +720,6 @@ def main():
 
 
 if __name__ == "__main__":
+    CONFIG["checkpoint_dir"] = f'checkpoints_{CONFIG["target_col"]}'  # relative to cwd
+    CONFIG["predictions_dir"] = f'predictions_{CONFIG["target_col"]}'  # raw prediction .txt files go here
     main()
